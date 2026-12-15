@@ -29,15 +29,11 @@ LEGACY_DEFAULT_DATA_TYPES: Final = (
     DATA_TYPE_DAILY_EXCEEDANCES,
 )
 
-BASE_URL: Final = (
-    "https://opendata.arpat.toscana.it/"
-    "temi-ambientali/aria/qualita-aria"
-)
-NETWORK_PATH: Final = "rete_monitoraggio/rete_json/regionale"
-NRT_HISTORY_PATH: Final = "dati_orari_real_time/json_orari_nrt/{station}"
-NRT_LAST_PATH: Final = "dati_orari_real_time/json_orari_nrt/{station}/last"
-DAILY_BULLETIN_PATH: Final = "bollettini/bollettino_json/regionale"
-EXCEEDANCES_PATH: Final = "bollettini/superamenti_json/-/{station}"
+BASE_URL: Final = "https://api.arpat.toscana.it/app/air/pub"
+NETWORK_PATH: Final = "rete/stazioni"
+NRT_HISTORY_PATH: Final = "nrt/banca_dati"
+NRT_LAST_PATH: Final = "nrt/ultimi_valori"
+DAILY_BULLETIN_PATH: Final = "bollettino/completo"
 
 NRT_UPDATE_INTERVAL: Final = timedelta(minutes=30)
 DAILY_UPDATE_INTERVAL: Final = timedelta(hours=2)
@@ -90,6 +86,7 @@ DAILY_NOT_AVAILABLE_VALUES: Final = {"n.d.", "n.d", "nd", "n/d"}
 # dataset.
 PARAMETER_ALIASES: Final = {
     "PM2DOT5": "PM2.5",
+    "PM2_5": "PM2.5",
     "C6H6": "BENZENE",
 }
 
@@ -148,8 +145,7 @@ POLLUTANT_INFO: Final = {
     },
     "BC": {
         "name": "Black Carbon",
-        # Il tracciato Open Data NRT non documenta esplicitamente l'unità.
-        "unit": None,
+        "unit": "µg/m³",
         "icon": "mdi:blur",
     },
     "BB": {

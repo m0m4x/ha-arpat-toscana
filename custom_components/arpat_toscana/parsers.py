@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any, Iterable
 
 from .const import (
@@ -35,17 +36,6 @@ def canonical_parameter(value: str) -> str:
     """Return a stable parameter name across the ARPAT datasets."""
     name = str(value).strip().upper()
     return PARAMETER_ALIASES.get(name, name)
-
-
-def get_case_insensitive(data: dict[str, Any], *keys: str) -> Any:
-    """Return a dict value using case-insensitive key matching."""
-    normalized = {str(key).lower(): value for key, value in data.items()}
-
-    for key in keys:
-        if key.lower() in normalized:
-            return normalized[key.lower()]
-
-    return None
 
 
 def discover_nrt_parameters(
@@ -116,76 +106,62 @@ def normalize_daily_indicators(
     return indicators
 
 
-def normalize_exceedances(
-    payload: dict[str, Any] | list[dict[str, Any]],
-) -> dict[str, Any]:
-    """Normalize ARPAT daily exceedance payload variants."""
-    if isinstance(payload, dict):
-        count_raw = get_case_insensitive(payload, "superamenti")
+def regional_indicators(row: dict[str, Any]) -> dict[str, Any]:
+    """Expose the regional indicators, excluding ozone and numeric metadata."""
+    return {
+        "DATA_OSSERVAZIONE": row["data_osservazione"],
+        "NOME_STAZIONE": row["stazione"],
+        "CONTATORE_SUPERAMENTI": row.get("contatore_superamenti"),
+        **{
+            canonical_parameter(key): row[key]
+            for key in ("pm10", "pm2.5", "pm2_5", "no2", "so2", "co", "h2s", "benzene")
+            if key in row
+        },
+    }
 
-        if count_raw is not None:
-            count = parse_numeric(count_raw)
-            date = get_case_insensitive(
-                payload,
-                "data_osservazione",
-                "DATA_OSSERVAZIONE",
-            )
 
-            return {
-                "available": True,
-                "count": int(count) if count is not None else 0,
-                "date": date,
-                "records": [],
-            }
+# ARPAT, https://www.arpat.toscana.it/limiti-di-riferimento-d-lgs-155-2010/
+# Compare only periods actually published in bollettino/completo.
+# PM10 daily mean, NO2/SO2 hourly max, CO max rolling 8h, O3 information threshold.
+_BULLETIN_THRESHOLDS = {
+    "pm10": ("Particolato PM10", 50),
+    "no2": ("Biossido di azoto", 200),
+    "so2": ("Biossido di zolfo", 350),
+    "co": ("Monossido di carbonio", 10),
+    "o3": ("Ozono (soglia di informazione)", 180),
+}
 
-        if (
-            get_case_insensitive(payload, "NOME_PARAMETRO") is not None
-            or get_case_insensitive(payload, "SIGLA_PARAMETRO") is not None
-        ):
-            payload = [payload]
-        else:
-            return {
-                "available": False,
-                "count": None,
-                "date": None,
-                "records": [],
-            }
 
-    if not payload:
-        return {
-            "available": False,
-            "count": None,
-            "date": None,
-            "records": [],
-        }
-
-    records: list[dict[str, Any]] = []
-    observation_date: Any = None
-
-    for item in payload:
-        date = get_case_insensitive(item, "DATA_OSSERVAZIONE")
-        if observation_date is None:
-            observation_date = date
-
-        raw_value = get_case_insensitive(item, "VALORE")
-        numeric_value = parse_numeric(raw_value)
-
-        records.append(
-            {
-                "parametro": get_case_insensitive(item, "NOME_PARAMETRO"),
-                "sigla": get_case_insensitive(item, "SIGLA_PARAMETRO"),
-                "valore": (
-                    numeric_value
-                    if numeric_value is not None
-                    else raw_value
-                ),
-                "data_osservazione": date,
-            }
-        )
-
+def daily_exceedances(row: dict[str, Any]) -> dict[str, Any]:
+    """Count pollutants above threshold locally, never the annual PM10 total."""
+    records = []
+    missing = []
+    checked = []
+    for key, (name, threshold) in _BULLETIN_THRESHOLDS.items():
+        raw = row.get(key)
+        if str(raw).strip() in DAILY_NOT_APPLICABLE_VALUES:
+            continue
+        if key == "o3" and raw is None and not row.get("zona_omogenea_o3"):
+            continue
+        value = parse_numeric(raw)
+        if value is None or not isfinite(value):
+            missing.append(key.upper())
+            continue
+        checked.append(key.upper())
+        if value > threshold:
+            records.append({
+                "parametro": name,
+                "sigla": key.upper(),
+                "valore": value,
+                "data_osservazione": row["data_osservazione"],
+                "soglia": threshold,
+                "unita": "mg/m³" if key == "co" else "µg/m³",
+            })
     return {
         "available": True,
-        "count": len(records),
-        "date": observation_date,
+        "count": len(records) if checked and not missing else None,
+        "date": row["data_osservazione"],
         "records": records,
+        "checked": checked,
+        "missing": missing,
     }

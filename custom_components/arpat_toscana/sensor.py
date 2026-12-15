@@ -281,6 +281,9 @@ class ArpatDailyExceedancesSensor(ArpatBaseSensor):
             {
                 "tipologia_dato": "Superamenti limiti giornalieri",
                 "data_bollettino": exceedances.get("date"),
+                "metodo": "Calcolo locale per inquinante su bollettino/completo",
+                "parametri_verificati": exceedances.get("checked", []),
+                "parametri_mancanti": exceedances.get("missing", []),
                 "dettaglio_superamenti": exceedances.get("records", []),
             }
         )

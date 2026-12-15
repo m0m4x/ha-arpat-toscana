@@ -24,7 +24,8 @@ from .parsers import (
     current_nrt_values,
     discover_nrt_parameters,
     normalize_daily_indicators,
-    normalize_exceedances,
+    daily_exceedances,
+    regional_indicators,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ class ArpatDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "record": {},
             "measurements": {},
         }
-        self._last_daily_indicators_attempt: datetime | None = None
+        self._last_daily_attempt: datetime | None = None
 
         self._exceedances: dict[str, Any] = {
             "available": False,
@@ -82,7 +83,6 @@ class ArpatDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "date": None,
             "records": [],
         }
-        self._last_exceedances_attempt: datetime | None = None
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch only the ARPAT dataset types selected by the user."""
@@ -103,48 +103,27 @@ class ArpatDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     err,
                 )
 
-        if (
-            DATA_TYPE_DAILY_INDICATORS in self.enabled_data_types
-            and self._must_refresh(
-                self._last_daily_indicators_attempt,
-                now,
-            )
+        indicators = DATA_TYPE_DAILY_INDICATORS in self.enabled_data_types
+        exceedances = DATA_TYPE_DAILY_EXCEEDANCES in self.enabled_data_types
+        if (indicators or exceedances) and self._must_refresh(
+            self._last_daily_attempt, now
         ):
             attempted += 1
-            self._last_daily_indicators_attempt = now
+            self._last_daily_attempt = now
             try:
-                await self._async_update_daily_indicators()
-                succeeded += 1
+                bulletin = await self.api.async_get_bulletin(self.station)
             except ArpatApiError as err:
                 self._daily_indicators["available"] = False
-                _LOGGER.warning(
-                    "Unable to update ARPAT daily indicators for %s: %s",
-                    self.station,
-                    err,
-                )
-
-        if (
-            DATA_TYPE_DAILY_EXCEEDANCES in self.enabled_data_types
-            and self._must_refresh(
-                self._last_exceedances_attempt,
-                now,
-            )
-        ):
-            attempted += 1
-            self._last_exceedances_attempt = now
-            try:
-                payload = await self.api.async_get_daily_exceedances(
-                    self.station
-                )
-                self._exceedances = normalize_exceedances(payload)
-                succeeded += 1
-            except ArpatApiError as err:
                 self._exceedances["available"] = False
                 _LOGGER.warning(
-                    "Unable to update ARPAT daily exceedances for %s: %s",
-                    self.station,
-                    err,
+                    "Unable to update ARPAT bulletin for %s: %s", self.station, err
                 )
+            else:
+                if indicators:
+                    self._update_daily_indicators(regional_indicators(bulletin))
+                if exceedances:
+                    self._exceedances = daily_exceedances(bulletin)
+                succeeded += 1
 
         if attempted and succeeded == 0 and not self._has_cached_data():
             raise UpdateFailed(
@@ -164,7 +143,7 @@ class ArpatDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 history = await self.api.async_get_nrt_history(self.station)
             except ArpatApiError as err:
-                # Il /last resta sufficiente per continuare. La discovery si
+                # Il servizio ultimi_valori resta sufficiente per continuare. La discovery si
                 # completerà con i valori numerici che appariranno nei refresh.
                 _LOGGER.warning(
                     "Unable to load ARPAT NRT history for %s: %s",
@@ -193,9 +172,8 @@ class ArpatDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
         }
 
-    async def _async_update_daily_indicators(self) -> None:
+    def _update_daily_indicators(self, record: dict[str, Any]) -> None:
         """Update daily indicators from the latest regional bulletin."""
-        record = await self.api.async_get_daily_indicators(self.station)
         current = normalize_daily_indicators(record)
 
         # Una volta individuato un indicatore pertinente alla stazione,
